@@ -1,4 +1,3 @@
-@"
 .venv/
 __pycache__/
 *.py[cod]
@@ -6,4 +5,7 @@ __pycache__/
 mlruns/
 *.pt
 .env
-"@ | Set-Content -Encoding utf8 .gitignore
+
+*.egg-info/
+build/
+dist/
