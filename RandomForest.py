@@ -6,7 +6,6 @@ import matplotlib.pyplot as plt
 
 class Node:
     def __init__(self, feature=None, threshold=None, left=None, right=None, *, value=None):
-        # TODO: store all 5 attributes on self
         self.feature = feature
         self.threshold= threshold
         self.left = left
@@ -14,7 +13,6 @@ class Node:
         self.value = value
 
     def is_leaf_node(self):
-        # TODO return True if self.value is not None
         return self.value is not None
 
 

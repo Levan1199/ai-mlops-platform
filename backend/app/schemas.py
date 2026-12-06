@@ -1,0 +1,22 @@
+from pydantic import BaseModel, Field
+
+
+class TrainRequest(BaseModel):
+    n_trees: int = Field(default=5, ge=1)
+    max_depth: int = Field(default=10, ge=1)
+    n_features: int | None = Field(default=None, ge=1)
+
+
+class TrainResponse(BaseModel):
+    accuracy: float
+    trained_samples: int
+
+
+class PredictRequest(BaseModel):
+    features: list[float] = Field(min_length=30, max_length=30)
+
+
+class PredictResponse(BaseModel):
+    prediction: int
+    classes: list[int]
+    probabilities: list[float]
