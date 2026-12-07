@@ -5,6 +5,12 @@ from sklearn.model_selection import train_test_split
 
 from rf_platform.client import RFClient
 
+import os
+import mlflow
+from mlflow import MlflowClient
+
+MODEL_NAME = "breast-cancer-rf"
+
 
 class RFService:
     def __init__(self):
@@ -13,6 +19,7 @@ class RFService:
         self.artifact_dir.mkdir(parents=True, exist_ok=True)
         self.model_path = self.artifact_dir / "breast_cancer_rf.pt"
         self.client = None
+        self.loaded_production_version = None
 
     def train(self, n_trees=5, max_depth=10, n_features=None):
         dataset = load_breast_cancer()
@@ -24,26 +31,66 @@ class RFService:
             stratify=dataset.target,
         )
 
-        self.client = RFClient(
-            n_trees=n_trees,
-            max_depth=max_depth,
-            n_features=n_features,
+        tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+        mlflow.set_tracking_uri(tracking_uri)
+        mlflow.set_experiment("breast-cancer-rf")
+        registry_client = MlflowClient(tracking_uri=tracking_uri)
+
+        with mlflow.start_run() as run:
+            mlflow.log_params({
+                "n_trees":n_trees,
+                "max_depth":max_depth,
+                "n_features":n_features,
+                "trained_samples":len(X_train),
+            })
+
+            client = RFClient(
+                n_trees=n_trees,
+                max_depth=max_depth,
+                n_features=n_features,
+            )
+            client.fit(X_train, y_train)
+
+            predictions = client.predict(X_test).numpy()
+            accuracy = float((predictions == y_test).mean())
+            mlflow.log_metric("accuracy", accuracy)
+
+            client.save(self.model_path)
+            mlflow.log_artifact(str(self.model_path), artifact_path="model")
+            run_id = run.info.run_id
+
+        registered_names = {
+            model.name for model in registry_client.search_registered_models()
+        }
+        if MODEL_NAME not in registered_names:
+            registry_client.create_registered_model(MODEL_NAME)
+
+        model_version = registry_client.create_model_version(
+            name=MODEL_NAME,
+            source=f"runs:/{run_id}/model/{self.model_path.name}",
+            run_id=run_id,
         )
-        self.client.fit(X_train, y_train)
-
-        predictions = self.client.predict(X_test).numpy()
-        accuracy = float((predictions == y_test).mean())
-
-        self.client.save(self.model_path)
-        return accuracy, len(X_train)
+        return accuracy, len(X_train), run_id, str(model_version.version)
 
     def predict(self, features: list[float]) -> dict:
-        if self.client is None:
-            if not self.model_path.exists():
-                raise FileNotFoundError(
-                    "No trained model found. Train a model before predicting."
-                )
-            self.client = RFClient.load(self.model_path)
+        tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+        mlflow.set_tracking_uri(tracking_uri)
+        registry_client = MlflowClient(tracking_uri=tracking_uri)
+
+        production_model = registry_client.get_model_version_by_alias(
+            name=MODEL_NAME,
+            alias="production"
+        )
+
+        version = str(production_model.version)
+
+        if self.loaded_production_version != version:
+            artifact_path = mlflow.artifacts.download_artifacts(
+                artifact_uri=production_model.source
+            )
+            self.client = RFClient.load(artifact_path)
+            self.loaded_production_version = version
+
 
         X = [features]
 
@@ -55,4 +102,22 @@ class RFService:
             "prediction": prediction,
             "classes": classes,
             "probabilities": probabilities,
+            "model_version": version
         }
+
+    def promote_model(self, version:str) ->str:
+        tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+        registry_client = MlflowClient(tracking_uri=tracking_uri)
+
+        registry_client.get_model_version(
+            name=MODEL_NAME,
+            version=version
+        )
+
+        registry_client.set_registered_model_alias(
+            name=MODEL_NAME,
+            alias="production",
+            version=version
+        )
+
+        return version
