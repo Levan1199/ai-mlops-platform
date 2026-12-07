@@ -10,6 +10,8 @@ class TrainRequest(BaseModel):
 class TrainResponse(BaseModel):
     accuracy: float
     trained_samples: int
+    run_id: str
+    model_version: str
 
 
 class PredictRequest(BaseModel):
@@ -20,3 +22,12 @@ class PredictResponse(BaseModel):
     prediction: int
     classes: list[int]
     probabilities: list[float]
+    model_version: str
+
+class PromoteResponse(BaseModel):
+    alias: str
+    version: str
+
+
+
+
