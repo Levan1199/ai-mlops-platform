@@ -1,0 +1,446 @@
+﻿import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+
+const API_BASE = import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8000'
+
+type ModelVersion = {
+  name: string
+  version: string
+  run_id: string
+  accuracy: number | null
+  alias: string[]
+}
+
+type TrainResult = {
+  accuracy: number
+  trained_samples: number
+  run_id: string
+  model_version: string
+}
+
+type PredictResult = {
+  prediction: number
+  classes: number[]
+  probabilities: number[]
+  model_version: string
+  tree_votes: number[]
+  feature_importances: number[]
+}
+
+const featureNames = [
+  'Mean radius', 'Mean texture', 'Mean perimeter', 'Mean area',
+  'Mean smoothness', 'Mean compactness', 'Mean concavity',
+  'Mean concave points', 'Mean symmetry', 'Mean fractal dimension',
+  'Radius error', 'Texture error', 'Perimeter error', 'Area error',
+  'Smoothness error', 'Compactness error', 'Concavity error',
+  'Concave points error', 'Symmetry error', 'Fractal dimension error',
+  'Worst radius', 'Worst texture', 'Worst perimeter', 'Worst area',
+  'Worst smoothness', 'Worst compactness', 'Worst concavity',
+  'Worst concave points', 'Worst symmetry', 'Worst fractal dimension',
+]
+
+const sampleFeatures = [
+  17.99, 10.38, 122.8, 1001.0, 0.1184, 0.2776, 0.3001, 0.1471, 0.2419, 0.07871,
+  1.095, 0.9053, 8.589, 153.4, 0.006399, 0.04904, 0.05373, 0.01587, 0.03003, 0.006193,
+  25.38, 17.33, 184.6, 2019.0, 0.1622, 0.6656, 0.7119, 0.2654, 0.4601, 0.1189,
+]
+
+async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(API_BASE + path, init)
+  const payload = await response.json().catch(() => null) as { detail?: unknown } | null
+
+  if (!response.ok) {
+    const detail = typeof payload?.detail === 'string' ? payload.detail : 'Request failed'
+    throw new Error(detail + ' (HTTP ' + response.status + ')')
+  }
+
+  return payload as T
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : 'An unexpected error occurred'
+}
+
+function App() {
+  const [models, setModels] = useState<ModelVersion[]>([])
+  const [apiOnline, setApiOnline] = useState(false)
+  const [loadingModels, setLoadingModels] = useState(false)
+  const [busyAction, setBusyAction] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [nTrees, setNTrees] = useState(5)
+  const [maxDepth, setMaxDepth] = useState(10)
+  const [nFeatures, setNFeatures] = useState(5)
+  const [trainResult, setTrainResult] = useState<TrainResult | null>(null)
+  const [featureText, setFeatureText] = useState(sampleFeatures.join(', '))
+  const [prediction, setPrediction] = useState<PredictResult | null>(null)
+
+  const refreshModels = useCallback(async () => {
+    setLoadingModels(true)
+    try {
+      const result = await apiRequest<ModelVersion[]>('/models')
+      setModels(result)
+      setApiOnline(true)
+      setError('')
+    } catch (caught) {
+      setApiOnline(false)
+      setError(errorText(caught))
+    } finally {
+      setLoadingModels(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshModels()
+  }, [refreshModels])
+
+  const productionModel = models.find((model) => model.alias.includes('production'))
+  const latestModel = models[0]
+  const rankedFeatures = useMemo(() => {
+    if (!prediction) return []
+    return prediction.feature_importances
+      .map((score, index) => ({ name: featureNames[index] ?? 'Feature ' + (index + 1), score, index }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 8)
+  }, [prediction])
+
+  async function handleTrain(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusyAction('training')
+    setError('')
+    setNotice('')
+    setPrediction(null)
+    try {
+      const result = await apiRequest<TrainResult>('/models/train', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ n_trees: nTrees, max_depth: maxDepth, n_features: nFeatures }),
+      })
+      setTrainResult(result)
+      setNotice('Training finished. Version ' + result.model_version + ' is registered and ready for review.')
+      await refreshModels()
+    } catch (caught) {
+      setError(errorText(caught))
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  async function handlePromote(version: string) {
+    setBusyAction('promoting-' + version)
+    setError('')
+    setNotice('')
+    try {
+      await apiRequest<{ alias: string; version: string }>('/models/' + version + '/promote', {
+        method: 'POST',
+      })
+      setNotice('Version ' + version + ' now has the production alias.')
+      await refreshModels()
+    } catch (caught) {
+      setError(errorText(caught))
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  async function handlePredict(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    setPrediction(null)
+
+    const values = featureText.trim().split(/[\s,]+/).filter(Boolean).map(Number)
+    if (values.length !== 30 || values.some((value) => !Number.isFinite(value))) {
+      setError('Enter exactly 30 finite numbers, separated by commas or spaces.')
+      return
+    }
+
+    setBusyAction('predicting')
+    try {
+      const result = await apiRequest<PredictResult>('/predict', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ features: values }),
+      })
+      setPrediction(result)
+    } catch (caught) {
+      setError(errorText(caught))
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  const voteCounts = prediction
+    ? prediction.classes.map((label) => ({
+        label,
+        count: prediction.tree_votes.filter((vote) => vote === label).length,
+      }))
+    : []
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100">
+      <header className="border-b border-white/10 bg-slate-950/90">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8">
+          <a href="#" className="flex items-center gap-3 no-underline">
+            <span className="grid size-10 place-items-center rounded-xl bg-violet-500 font-black text-white">RF</span>
+            <span>
+              <span className="block text-sm font-semibold tracking-wide text-white">MODEL CONTROL</span>
+              <span className="block text-xs text-slate-400">AI / MLOps developer portal</span>
+            </span>
+          </a>
+          <div className="flex items-center gap-3">
+            <span className={'inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium ' + (apiOnline ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/30 bg-amber-500/10 text-amber-200')}>
+              <span className={'size-2 rounded-full ' + (apiOnline ? 'bg-emerald-400' : 'bg-amber-300')} />
+              {apiOnline ? 'API connected' : 'API unavailable'}
+            </span>
+            <button
+              type="button"
+              onClick={() => void refreshModels()}
+              disabled={loadingModels}
+              className="rounded-lg border border-white/10 px-3 py-2 text-sm text-slate-300 transition hover:bg-white/5 disabled:opacity-50"
+            >
+              {loadingModels ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-7xl px-5 py-8 sm:px-8">
+        <div className="mb-8 flex flex-col justify-between gap-4 md:flex-row md:items-end">
+          <div>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.22em] text-violet-300">Random Forest Workspace</p>
+            <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">Model operations</h1>
+            <p className="mt-2 max-w-2xl text-sm text-slate-400">Train candidate models, review registered versions, and inspect how the production forest voted.</p>
+          </div>
+          <nav className="flex gap-2 text-sm">
+            <a className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5" href="#training">Training</a>
+            <a className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5" href="#registry">Registry</a>
+            <a className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5" href="#prediction">Prediction</a>
+          </nav>
+        </div>
+
+        {error && (
+          <div role="alert" className="mb-5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+            {error}
+          </div>
+        )}
+        {notice && (
+          <div role="status" className="mb-5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+            {notice}
+          </div>
+        )}
+
+        <section className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-5">
+            <p className="text-sm text-slate-400">Registered versions</p>
+            <p className="mt-3 text-3xl font-semibold text-white">{models.length}</p>
+            <p className="mt-1 text-xs text-slate-500">in MLflow Model Registry</p>
+          </div>
+          <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-5">
+            <p className="text-sm text-slate-400">Production version</p>
+            <p className="mt-3 text-3xl font-semibold text-white">{productionModel ? 'v' + productionModel.version : '—'}</p>
+            <p className="mt-1 text-xs text-slate-500">{productionModel ? 'Serving predictions' : 'Promote a version to begin'}</p>
+          </div>
+          <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-5">
+            <p className="text-sm text-slate-400">Latest accuracy</p>
+            <p className="mt-3 text-3xl font-semibold text-white">{latestModel?.accuracy == null ? '—' : (latestModel.accuracy * 100).toFixed(1) + '%'}</p>
+            <p className="mt-1 text-xs text-slate-500">{latestModel ? 'Version ' + latestModel.version : 'Train a model to populate'}</p>
+          </div>
+          <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-5">
+            <p className="text-sm text-slate-400">Last training</p>
+            <p className="mt-3 truncate text-lg font-semibold text-white">{trainResult ? 'Version ' + trainResult.model_version : 'Ready'}</p>
+            <p className="mt-1 text-xs text-slate-500">{trainResult ? trainResult.trained_samples + ' training samples' : 'Create a candidate version'}</p>
+          </div>
+        </section>
+
+        <section id="training" className="mb-8 grid gap-6 xl:grid-cols-[0.9fr_1.1fr]">
+          <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-6">
+            <div className="mb-5">
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-violet-300">Candidate model</p>
+              <h2 className="mt-2 text-xl font-semibold text-white">Train a new version</h2>
+              <p className="mt-1 text-sm text-slate-400">Adjust the forest settings, then send them to the training API.</p>
+            </div>
+            <form onSubmit={handleTrain} className="space-y-5">
+              <label className="block">
+                <span className="mb-2 flex justify-between text-sm text-slate-300"><span>Trees</span><strong className="text-white">{nTrees}</strong></span>
+                <input className="w-full accent-violet-400" type="range" min="1" max="20" value={nTrees} onChange={(event) => setNTrees(Number(event.target.value))} />
+                <span className="mt-1 flex justify-between text-xs text-slate-500"><span>1</span><span>20</span></span>
+              </label>
+              <label className="block">
+                <span className="mb-2 flex justify-between text-sm text-slate-300"><span>Maximum depth</span><strong className="text-white">{maxDepth}</strong></span>
+                <input className="w-full accent-violet-400" type="range" min="1" max="20" value={maxDepth} onChange={(event) => setMaxDepth(Number(event.target.value))} />
+                <span className="mt-1 flex justify-between text-xs text-slate-500"><span>1</span><span>20</span></span>
+              </label>
+              <label className="block">
+                <span className="mb-2 flex justify-between text-sm text-slate-300"><span>Features per split</span><strong className="text-white">{nFeatures}</strong></span>
+                <input className="w-full accent-violet-400" type="range" min="1" max="30" value={nFeatures} onChange={(event) => setNFeatures(Number(event.target.value))} />
+                <span className="mt-1 flex justify-between text-xs text-slate-500"><span>1</span><span>30</span></span>
+              </label>
+              <button type="submit" disabled={busyAction !== '' || !apiOnline} className="w-full rounded-xl bg-violet-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-50">
+                {busyAction === 'training' ? 'Training model…' : 'Train candidate'}
+              </button>
+            </form>
+          </div>
+
+          <div id="registry" className="rounded-2xl border border-white/10 bg-slate-900/70 p-6">
+            <div className="mb-5 flex items-end justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">MLflow registry</p>
+                <h2 className="mt-2 text-xl font-semibold text-white">Model versions</h2>
+              </div>
+              <span className="text-xs text-slate-500">{models.length} version{models.length === 1 ? '' : 's'}</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[620px] text-left text-sm">
+                <thead className="border-b border-white/10 text-xs uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-3 py-3 font-medium">Version</th>
+                    <th className="px-3 py-3 font-medium">Accuracy</th>
+                    <th className="px-3 py-3 font-medium">Alias</th>
+                    <th className="px-3 py-3 font-medium">Run</th>
+                    <th className="px-3 py-3 font-medium text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {models.map((model) => {
+                    const active = model.alias.includes('production')
+                    const promoting = busyAction === 'promoting-' + model.version
+                    return (
+                      <tr key={model.version} className="text-slate-300">
+                        <td className="px-3 py-3 font-semibold text-white">v{model.version}</td>
+                        <td className="px-3 py-3">{model.accuracy == null ? '—' : (model.accuracy * 100).toFixed(1) + '%'}</td>
+                        <td className="px-3 py-3">
+                          {active
+                            ? <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300">production</span>
+                            : <span className="text-slate-600">—</span>}
+                        </td>
+                        <td className="px-3 py-3 font-mono text-xs text-slate-500">{model.run_id.slice(0, 8)}</td>
+                        <td className="px-3 py-3 text-right">
+                          <button type="button" disabled={active || busyAction !== ''} onClick={() => void handlePromote(model.version)} className="rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-violet-400/50 hover:bg-violet-500/10 disabled:cursor-not-allowed disabled:opacity-40">
+                            {promoting ? 'Promoting…' : active ? 'Active' : 'Promote'}
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                  {models.length === 0 && (
+                    <tr><td colSpan={5} className="px-3 py-10 text-center text-sm text-slate-500">{loadingModels ? 'Loading registry…' : 'No registered versions yet.'}</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="prediction" className="grid gap-6 xl:grid-cols-[0.85fr_1.15fr]">
+          <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-6">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-300">Production inference</p>
+            <h2 className="mt-2 text-xl font-semibold text-white">Try a prediction</h2>
+            <p className="mt-1 text-sm text-slate-400">Enter 30 numeric features. The sample row is prefilled for a quick demo.</p>
+            <form onSubmit={handlePredict} className="mt-5 space-y-4">
+              <textarea
+                value={featureText}
+                onChange={(event) => setFeatureText(event.target.value)}
+                rows={6}
+                spellCheck={false}
+                className="w-full resize-y rounded-xl border border-white/10 bg-slate-950 p-3 font-mono text-xs leading-6 text-slate-200 outline-none transition placeholder:text-slate-600 focus:border-violet-400/70"
+                aria-label="Thirty model input features"
+              />
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>30 features · comma or space separated</span>
+                <button type="button" className="text-violet-300 hover:text-violet-200" onClick={() => setFeatureText(sampleFeatures.join(', '))}>Load sample</button>
+              </div>
+              <button type="submit" disabled={busyAction !== '' || !apiOnline} className="w-full rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-3 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50">
+                {busyAction === 'predicting' ? 'Predicting…' : 'Run prediction'}
+              </button>
+            </form>
+            {prediction && (
+              <div className="mt-5 rounded-xl border border-white/10 bg-slate-950/70 p-4">
+                <div className="flex items-end justify-between gap-3">
+                  <div>
+                    <p className="text-xs uppercase tracking-wide text-slate-500">Predicted class</p>
+                    <p className="mt-1 text-3xl font-semibold text-white">Class {prediction.prediction}</p>
+                  </div>
+                  <span className="rounded-full bg-violet-500/15 px-3 py-1.5 text-xs font-medium text-violet-200">Model v{prediction.model_version}</span>
+                </div>
+                <div className="mt-4 grid grid-cols-2 gap-3">
+                  {prediction.classes.map((label, index) => (
+                    <div key={label} className="rounded-lg border border-white/5 bg-white/[0.03] p-3">
+                      <p className="text-xs text-slate-500">Class {label} probability</p>
+                      <p className="mt-1 font-semibold text-white">{(prediction.probabilities[index] * 100).toFixed(1)}%</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-6">
+            <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-6">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">Ensemble explanation</p>
+                  <h2 className="mt-2 text-xl font-semibold text-white">Tree votes</h2>
+                </div>
+                {prediction && <span className="text-xs text-slate-400">{prediction.tree_votes.length} trees · result class {prediction.prediction}</span>}
+              </div>
+              {prediction ? (
+                <div className="mt-5">
+                  <div className="flex flex-wrap gap-2">
+                    {prediction.tree_votes.map((vote, index) => (
+                      <div key={index} className={'rounded-lg border px-3 py-2 text-sm ' + (vote === prediction.prediction ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200' : 'border-white/10 bg-slate-950 text-slate-300')}>
+                        <span className="mr-2 text-xs text-slate-500">Tree {index + 1}</span>
+                        <strong>Class {vote}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-5 space-y-2">
+                    {voteCounts.map(({ label, count }) => (
+                      <div key={label}>
+                        <div className="mb-1 flex justify-between text-xs text-slate-400"><span>Class {label}</span><span>{count} vote{count === 1 ? '' : 's'}</span></div>
+                        <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+                          <div className="h-full rounded-full bg-violet-400" style={{ width: (count / prediction.tree_votes.length * 100) + '%' }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : <p className="mt-5 text-sm text-slate-500">Run a prediction to inspect each tree’s vote.</p>}
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-6">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-300">Forest explanation</p>
+                  <h2 className="mt-2 text-xl font-semibold text-white">Feature split frequency</h2>
+                </div>
+                {prediction && <span className="text-xs text-slate-500">Top 8 of {prediction.feature_importances.length}</span>}
+              </div>
+              {prediction ? (
+                <div className="mt-5 space-y-3">
+                  {rankedFeatures.map(({ name, score, index }) => (
+                    <div key={index}>
+                      <div className="mb-1 flex justify-between gap-4 text-xs">
+                        <span className="truncate text-slate-300">{name}</span>
+                        <span className="shrink-0 font-mono text-slate-400">{(score * 100).toFixed(1)}%</span>
+                      </div>
+                      <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+                        <div className="h-full rounded-full bg-sky-400" style={{ width: (score * 100) + '%' }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : <p className="mt-5 text-sm text-slate-500">Run a prediction to rank features used by the active forest.</p>}
+              <p className="mt-4 text-xs leading-5 text-slate-500">Scores show the normalized frequency of each feature across the forest’s decision splits.</p>
+            </div>
+          </div>
+        </section>
+
+        <footer className="mt-10 border-t border-white/10 py-5 text-xs text-slate-600">
+          API: {API_BASE} <span className="mx-2">·</span> Registry: MLflow <span className="mx-2">·</span> Demo dataset: Breast Cancer Wisconsin
+        </footer>
+      </main>
+    </div>
+  )
+}
+
+export default App
