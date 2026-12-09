@@ -7,8 +7,7 @@ class RandomForest:
         self.n_trees = n_trees
         self.max_depth=max_depth
         self.min_samples_split=min_samples_split
-        self.n_features=n_features
-
+        self.n_features=n_features      
 
     def _bootstrap_samples(self, X, y):
         n_samples = X.shape[0]
@@ -20,6 +19,7 @@ class RandomForest:
         y = torch.as_tensor(y, dtype=torch.long)
 
         self.classes_ = torch.unique(y, sorted=True)
+        self.n_features_in_ = X.shape[1]
 
         self.trees = []
         for i in range(self.n_trees):
@@ -54,3 +54,28 @@ class RandomForest:
     @classmethod
     def load(cls, path):
         return torch.load(path, weights_only=False)
+
+    def predict_tree_votes(self, X):
+        X = torch.as_tensor(X, dtype=torch.float32)
+        tree_preds = [tree.predict(X) for tree in self.trees]
+        return torch.stack(tree_preds).T
+
+    @property
+    def feature_importances_(self):
+        importances = torch.zeros(self.n_features_in_)
+
+        def count_splits(node):
+            if node is None or node.is_leaf_node():
+                return
+            importances[node.feature] += 1
+            count_splits(node.left)
+            count_splits(node.right)
+
+        for tree in self.trees:
+            count_splits(tree.root)
+
+        total = importances.sum()
+        if total > 0:
+            importances /= total
+
+        return importances

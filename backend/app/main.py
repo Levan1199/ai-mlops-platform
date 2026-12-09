@@ -1,5 +1,4 @@
 from os import error
-
 from fastapi import FastAPI, HTTPException
 
 from .schemas import(
@@ -7,13 +6,22 @@ from .schemas import(
     PredictResponse,
     TrainRequest,
     TrainResponse,
-    PromoteResponse)
+    PromoteResponse,
+    ModelVersionResponse,)
 
-
+from fastapi.middleware.cors import CORSMiddleware
 from .service import RFService
 from mlflow.exceptions import MlflowException
 
 app = FastAPI(title="RF Platform API")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 rf_service = RFService()
 
 @app.get("/health")
@@ -52,3 +60,11 @@ def promote_model(version: str):
         raise HTTPException(status_code=404,
                             detail=f"Could not find or promote model version {version}: {error}",) from error
     return PromoteResponse(alias="production", version=promoted_version)
+
+@app.get("/models", response_model=list[ModelVersionResponse])
+def list_models():
+    try:
+        return rf_service.list_models()
+    except MlflowException as error:
+        raise HTTPException(status_code=503,
+                            detail=f"Could not retrieve models from MLflow: {error}",) from error

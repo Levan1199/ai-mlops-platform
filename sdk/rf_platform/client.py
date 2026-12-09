@@ -34,3 +34,10 @@ class RFClient:
         client = cls()
         client.model = RandomForest.load(path)
         return client
+
+    def predict_tree_votes(self, X):
+        return self.model.predict_tree_votes(X)
+
+    @property
+    def feature_importances_(self):
+        return self.model.feature_importances_
