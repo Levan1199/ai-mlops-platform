@@ -23,11 +23,17 @@ class PredictResponse(BaseModel):
     classes: list[int]
     probabilities: list[float]
     model_version: str
+    tree_votes: list[int]
+    feature_importances: list[float]
 
 class PromoteResponse(BaseModel):
     alias: str
     version: str
 
-
-
-
+class ModelVersionResponse(BaseModel):
+    name: str
+    version: str
+    run_id: str
+    accuracy: float | None = None
+    alias: list[str] = Field(default_factory=list)
+    

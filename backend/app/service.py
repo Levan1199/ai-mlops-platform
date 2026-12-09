@@ -9,6 +9,7 @@ import os
 import mlflow
 from mlflow import MlflowClient
 
+
 MODEL_NAME = "breast-cancer-rf"
 
 
@@ -98,10 +99,15 @@ class RFService:
         probabilities = self.client.predict_proba(X)[0].tolist()
         classes = self.client.model.classes_.tolist()
 
+        tree_votes = self.client.predict_tree_votes(X)[0].tolist()
+        feature_importances = self.client.feature_importances_.tolist()
+
         return {
             "prediction": prediction,
             "classes": classes,
             "probabilities": probabilities,
+            "tree_votes": tree_votes,
+            "feature_importances": feature_importances,
             "model_version": version
         }
 
@@ -121,3 +127,24 @@ class RFService:
         )
 
         return version
+
+    def list_models(self) -> list[dict]:
+        tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+        registry_client = MlflowClient(tracking_uri=tracking_uri)
+
+        model_versions = registry_client.search_model_versions(
+            f"name='{MODEL_NAME}'"
+        )
+
+        summaries = []
+        for mv in model_versions:
+            run = registry_client.get_run(mv.run_id)
+            summaries.append({
+                "name": mv.name,
+                "version": str(mv.version),
+                "run_id": mv.run_id,
+                "accuracy": run.data.metrics.get("accuracy"),
+                "alias": list(mv.aliases or [])
+            })
+
+        return sorted(summaries, key=lambda item: int(item["version"]), reverse=True)
