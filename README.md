@@ -28,7 +28,7 @@ docker compose ps
 ### Step 2 — Activate `.venv` & Start FastAPI Backend
 ```powershell
 .\.venv\Scripts\Activate.ps1
-uvicorn app.main:app --reload --app-dir backend
+uvicorn app.main:app --reload --app-dir backend --env-file .env
 ```
 * Interactive API docs (Swagger): `http://127.0.0.1:8000/docs`
 * Health check: `http://127.0.0.1:8000/health`

@@ -21,9 +21,35 @@ type PredictResult = {
   prediction: number
   classes: number[]
   probabilities: number[]
+  model_name: string
   model_version: string
   tree_votes: number[]
   feature_importances: number[]
+}
+
+type DriftFeature = {
+  feature_index: number
+  psi: number
+  ks_statistic: number
+  ks_p_value: number
+}
+
+type DriftResult = {
+  model_name: string
+  model_version: string
+  prediction_samples: number
+  features: DriftFeature[]
+}
+
+type LatencySample = {
+  created_at: string
+  latency_ms: number
+}
+
+type LatencyResult = {
+  model_name: string
+  model_version: string
+  samples: LatencySample[]
 }
 
 const featureNames = [
@@ -73,6 +99,12 @@ function App() {
   const [trainResult, setTrainResult] = useState<TrainResult | null>(null)
   const [featureText, setFeatureText] = useState(sampleFeatures.join(', '))
   const [prediction, setPrediction] = useState<PredictResult | null>(null)
+  const [drift, setDrift] = useState<DriftResult | null>(null)
+  const [driftLoading, setDriftLoading] = useState(false)
+  const [driftError, setDriftError] = useState('')
+  const [latencyData, setLatencyData] = useState<LatencyResult | null>(null)
+  const [latencyLoading, setLatencyLoading] = useState(false)
+  const [latencyError, setLatencyError] = useState('')
 
   const refreshModels = useCallback(async () => {
     setLoadingModels(true)
@@ -95,6 +127,64 @@ function App() {
 
   const productionModel = models.find((model) => model.alias.includes('production'))
   const latestModel = models[0]
+
+  const refreshDrift = useCallback(async () => {
+    if (!productionModel) {
+      setDrift(null)
+      setDriftError('')
+      return
+    }
+
+    setDriftLoading(true)
+    setDriftError('')
+    const query = new URLSearchParams({
+      model_name: productionModel.name,
+      model_version: productionModel.version,
+      limit: '100',
+    })
+
+    try {
+      const result = await apiRequest<DriftResult>('/monitoring/drift?' + query.toString())
+      setDrift(result)
+    } catch (caught) {
+      setDrift(null)
+      setDriftError(errorText(caught))
+    } finally {
+      setDriftLoading(false)
+    }
+  }, [productionModel])
+
+  const refreshLatency = useCallback(async () => {
+    if (!productionModel) {
+      setLatencyData(null)
+      setLatencyError('')
+      return
+    }
+
+    setLatencyLoading(true)
+    setLatencyError('')
+    const query = new URLSearchParams({
+      model_name: productionModel.name,
+      model_version: productionModel.version,
+      limit: '20',
+    })
+
+    try {
+      const result = await apiRequest<LatencyResult>('/monitoring/latency?' + query.toString())
+      setLatencyData(result)
+    } catch (caught) {
+      setLatencyData(null)
+      setLatencyError(errorText(caught))
+    } finally {
+      setLatencyLoading(false)
+    }
+  }, [productionModel])
+
+  useEffect(() => {
+    void refreshDrift()
+    void refreshLatency()
+  }, [refreshDrift, refreshLatency])
+
   const rankedFeatures = useMemo(() => {
     if (!prediction) return []
     return prediction.feature_importances
@@ -162,12 +252,20 @@ function App() {
         body: JSON.stringify({ features: values }),
       })
       setPrediction(result)
+      void refreshDrift()
+      void refreshLatency()
     } catch (caught) {
       setError(errorText(caught))
     } finally {
       setBusyAction('')
     }
   }
+
+  const latencySamples = latencyData?.samples ?? []
+  const maxLatency = Math.max(1, ...latencySamples.map((sample) => sample.latency_ms))
+  const topDriftFeatures = drift
+    ? [...drift.features].sort((a, b) => b.psi - a.psi).slice(0, 8)
+    : []
 
   const voteCounts = prediction
     ? prediction.classes.map((label) => ({
@@ -215,6 +313,7 @@ function App() {
             <a className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5" href="#training">Training</a>
             <a className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5" href="#registry">Registry</a>
             <a className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5" href="#prediction">Prediction</a>
+            <a className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5" href="#monitoring">Monitoring</a>
           </nav>
         </div>
 
@@ -249,6 +348,98 @@ function App() {
             <p className="text-sm text-slate-400">Last training</p>
             <p className="mt-3 truncate text-lg font-semibold text-white">{trainResult ? 'Version ' + trainResult.model_version : 'Ready'}</p>
             <p className="mt-1 text-xs text-slate-500">{trainResult ? trainResult.trained_samples + ' training samples' : 'Create a candidate version'}</p>
+          </div>
+        </section>
+
+        <section id="monitoring" className="mb-8 grid gap-6 xl:grid-cols-2">
+          <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-6">
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Feature monitoring</p>
+                <h2 className="mt-2 text-xl font-semibold text-white">Drift by feature</h2>
+                <p className="mt-1 text-sm text-slate-400">
+                  {drift ? drift.model_name + ' ? version ' + drift.model_version : 'Compare recent inputs with the training baseline.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshDrift()}
+                disabled={driftLoading || !productionModel}
+                className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 hover:bg-white/5 disabled:opacity-50"
+              >
+                {driftLoading ? 'Loading...' : 'Refresh'}
+              </button>
+            </div>
+            {driftError && <p role="status" className="mt-4 text-sm text-amber-200">{driftError}</p>}
+            {drift && (
+              <>
+                <p className="mt-4 text-xs text-slate-500">
+                  Compared {drift.prediction_samples} recent prediction{drift.prediction_samples === 1 ? '' : 's'} ? showing highest PSI scores
+                </p>
+                <div className="mt-4 space-y-3">
+                  {topDriftFeatures.map((feature) => (
+                    <div key={feature.feature_index}>
+                      <div className="mb-1 flex justify-between gap-3 text-xs">
+                        <span className="text-slate-300">{featureNames[feature.feature_index] ?? 'Feature ' + (feature.feature_index + 1)}</span>
+                        <span className="shrink-0 font-mono text-slate-400">
+                          PSI {feature.psi.toFixed(3)} ? KS p {feature.ks_p_value.toExponential(1)}
+                        </span>
+                      </div>
+                      <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-cyan-400"
+                          style={{ width: Math.min(100, feature.psi * 10) + '%' }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            {!drift && !driftLoading && !driftError && (
+              <p className="mt-5 text-sm text-slate-500">Promote a model and log predictions to see feature drift.</p>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">Request monitoring</p>
+                <h2 className="mt-2 text-xl font-semibold text-white">Recorded inference latency</h2>
+                <p className="mt-1 text-sm text-slate-400">
+                  {latencyData ? latencyData.model_name + ' | version ' + latencyData.model_version : 'Measured by the backend and read from PostgreSQL.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshLatency()}
+                disabled={latencyLoading || !productionModel}
+                className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 hover:bg-white/5 disabled:opacity-50"
+              >
+                {latencyLoading ? 'Loading...' : 'Refresh'}
+              </button>
+            </div>
+            {latencyError && <p role="status" className="mt-4 text-sm text-amber-200">{latencyError}</p>}
+            {latencySamples.length > 0 ? (
+              <div className="mt-5 space-y-3">
+                {latencySamples.map((sample, index) => (
+                  <div key={sample.created_at + index} className="grid grid-cols-[4rem_1fr_5rem] items-center gap-3 text-xs">
+                    <span className="text-slate-500">{new Date(sample.created_at).toLocaleTimeString()}</span>
+                    <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-amber-400"
+                        style={{ width: Math.max(2, sample.latency_ms / maxLatency * 100) + '%' }}
+                      />
+                    </div>
+                    <span className="text-right font-mono text-slate-300">{sample.latency_ms.toFixed(1)} ms</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              !latencyError && !latencyLoading && (
+                <p className="mt-5 text-sm text-slate-500">Promote a model and log predictions to chart stored latency.</p>
+              )
+            )}
           </div>
         </section>
 
@@ -293,7 +484,7 @@ function App() {
               <table className="w-full min-w-[620px] text-left text-sm">
                 <thead className="border-b border-white/10 text-xs uppercase tracking-wide text-slate-500">
                   <tr>
-                    <th className="px-3 py-3 font-medium">Version</th>
+                    <th className="px-3 py-3 font-medium">Model / version</th>
                     <th className="px-3 py-3 font-medium">Accuracy</th>
                     <th className="px-3 py-3 font-medium">Alias</th>
                     <th className="px-3 py-3 font-medium">Run</th>
@@ -306,7 +497,10 @@ function App() {
                     const promoting = busyAction === 'promoting-' + model.version
                     return (
                       <tr key={model.version} className="text-slate-300">
-                        <td className="px-3 py-3 font-semibold text-white">v{model.version}</td>
+                        <td className="px-3 py-3">
+                          <span className="block font-semibold text-white">{model.name}</span>
+                          <span className="text-xs text-slate-500">v{model.version}</span>
+                        </td>
                         <td className="px-3 py-3">{model.accuracy == null ? '—' : (model.accuracy * 100).toFixed(1) + '%'}</td>
                         <td className="px-3 py-3">
                           {active
@@ -360,7 +554,7 @@ function App() {
                     <p className="text-xs uppercase tracking-wide text-slate-500">Predicted class</p>
                     <p className="mt-1 text-3xl font-semibold text-white">Class {prediction.prediction}</p>
                   </div>
-                  <span className="rounded-full bg-violet-500/15 px-3 py-1.5 text-xs font-medium text-violet-200">Model v{prediction.model_version}</span>
+                  <span className="rounded-full bg-violet-500/15 px-3 py-1.5 text-xs font-medium text-violet-200">{prediction.model_name} | v{prediction.model_version}</span>
                 </div>
                 <div className="mt-4 grid grid-cols-2 gap-3">
                   {prediction.classes.map((label, index) => (

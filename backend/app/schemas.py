@@ -22,6 +22,7 @@ class PredictResponse(BaseModel):
     prediction: int
     classes: list[int]
     probabilities: list[float]
+    model_name: str 
     model_version: str
     tree_votes: list[int]
     feature_importances: list[float]
