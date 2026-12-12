@@ -1,6 +1,10 @@
 from os import error
 from fastapi import FastAPI, HTTPException
-
+from contextlib import asynccontextmanager
+from .database import init_db
+from time import perf_counter
+from .database import log_prediction, get_drift_samples
+from .drift import calculate_psi, calculate_ks
 from .schemas import(
     PredictRequest,
     PredictResponse,
@@ -12,8 +16,14 @@ from .schemas import(
 from fastapi.middleware.cors import CORSMiddleware
 from .service import RFService
 from mlflow.exceptions import MlflowException
+from .database import init_db, log_prediction, get_drift_samples, get_latency_samples
 
-app = FastAPI(title="RF Platform API")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    yield
+
+app = FastAPI(title="RF Platform API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
@@ -45,12 +55,20 @@ def train_model(request: TrainRequest):
 
 @app.post("/predict", response_model=PredictResponse)
 def predict(request: PredictRequest):
+    start_at = perf_counter()
+
     try:
-        return rf_service.predict(request.features)
+        result = rf_service.predict(request.features)
     except FileNotFoundError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     except MlflowException as error:
         raise HTTPException(status_code=409, detail=f"Production model is unavailable: {error}",) from error
+
+    latency_ms = (perf_counter() - start_at) * 1000
+
+    log_prediction(request.features, result, latency_ms)
+    result["latency_ms"] = round(latency_ms, 2)
+    return result
 
 @app.post("/models/{version}/promote", response_model=PromoteResponse)
 def promote_model(version: str):
@@ -68,3 +86,59 @@ def list_models():
     except MlflowException as error:
         raise HTTPException(status_code=503,
                             detail=f"Could not retrieve models from MLflow: {error}",) from error
+
+@app.get("/monitoring/drift")
+def get_model_drift(
+    model_name: str,
+    model_version: str,
+    limit: int = 100,
+):
+    baseline, recent = get_drift_samples(model_name, model_version, limit)
+    if baseline is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No feature baseline found for that model version.",
+        )
+
+    if not recent:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No prediction inputs found for that model version yet.",
+        )
+
+    feature_results = []
+
+    for index in range(len(baseline[0])):
+        reference_values = [row[index] for row in baseline]
+        current_values = [row[index] for row in recent]
+
+        psi = calculate_psi(reference_values, current_values)
+        ks_statistic, ks_pvalue = calculate_ks(reference_values, current_values)
+
+        feature_results.append({
+            "feature_index": index,
+            "psi": psi,
+            "ks_statistic": ks_statistic,
+            "ks_p_value": ks_pvalue,
+        })
+
+    return {
+        "model_name": model_name,
+        "model_version": model_version,
+        "prediction_samples": len(recent),
+        "features": feature_results,
+    }
+
+@app.get("/monitoring/latency")
+def get_model_latency(
+    model_name: str,
+    model_version: str,
+    limit: int = 20,
+):
+    samples = get_latency_samples(model_name, model_version, limit)
+
+    return {
+        "model_name": model_name,
+        "model_version": model_version,
+        "samples": samples,
+    }

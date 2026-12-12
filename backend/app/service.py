@@ -2,12 +2,12 @@ from pathlib import Path
 
 from sklearn.datasets import load_breast_cancer
 from sklearn.model_selection import train_test_split
-
+from .database import save_feature_baseline
 from rf_platform.client import RFClient
 
 import os
 import mlflow
-from mlflow import MlflowClient
+from mlflow import MlflowClient, MlflowException
 
 
 MODEL_NAME = "breast-cancer-rf"
@@ -71,6 +71,13 @@ class RFService:
             source=f"runs:/{run_id}/model/{self.model_path.name}",
             run_id=run_id,
         )
+
+        save_feature_baseline(
+            model_name=MODEL_NAME,
+            model_version=str(model_version.version),
+            feature_values=X_train.tolist(),
+        )
+
         return accuracy, len(X_train), run_id, str(model_version.version)
 
     def predict(self, features: list[float]) -> dict:
@@ -108,6 +115,7 @@ class RFService:
             "probabilities": probabilities,
             "tree_votes": tree_votes,
             "feature_importances": feature_importances,
+            "model_name": MODEL_NAME,
             "model_version": version
         }
 
@@ -135,7 +143,15 @@ class RFService:
         model_versions = registry_client.search_model_versions(
             f"name='{MODEL_NAME}'"
         )
-
+        try:
+            production_version = str(
+                registry_client.get_model_version_by_alias(
+                    name=MODEL_NAME,
+                    alias="production",
+                ).version
+            )
+        except MlflowException:
+            production_version = None
         summaries = []
         for mv in model_versions:
             run = registry_client.get_run(mv.run_id)
@@ -144,7 +160,7 @@ class RFService:
                 "version": str(mv.version),
                 "run_id": mv.run_id,
                 "accuracy": run.data.metrics.get("accuracy"),
-                "alias": list(mv.aliases or [])
+                "alias": ["production"] if str(mv.version) == production_version else []
             })
 
         return sorted(summaries, key=lambda item: int(item["version"]), reverse=True)
