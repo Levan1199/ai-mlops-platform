@@ -4,8 +4,12 @@ from sklearn.datasets import load_breast_cancer
 from backend.app.main import app, rf_service
 
 client = TestClient(app)
+TEST_ADMIN_KEY = "test-admin-key"
 
-def test_health_train_and_predict(tmp_path):
+def test_health_train_and_predict(tmp_path, monkeypatch):
+    monkeypatch.setenv("PLATFORM_ADMIN_KEY", TEST_ADMIN_KEY)
+    admin_headers = {"X-API-Key": TEST_ADMIN_KEY}
+
     rf_service.model_path = tmp_path / "test_model.pt"
 
     health_response = client.get("/health")
@@ -14,7 +18,8 @@ def test_health_train_and_predict(tmp_path):
 
     train_response = client.post(
         "/models/train",
-        json={"n_trees": 2, "max_depth": 3, "n_features": 5}
+        headers=admin_headers,
+        json={"n_trees": 2, "max_depth": 3, "n_features": 5},
     )
 
     assert train_response.status_code == 200
@@ -51,4 +56,14 @@ def test_health_train_and_predict(tmp_path):
 
 def test_promote_missing_version_returns_404():
     response = client.post("/models/9999/promote")
+    assert response.status_code == 404
+
+def test_promote_missing_version_returns_404(monkeypatch):
+    monkeypatch.setenv("PLATFORM_ADMIN_KEY", TEST_ADMIN_KEY)
+
+    response = client.post(
+        "/models/9999/promote",
+        headers={"X-API-Key": TEST_ADMIN_KEY},
+    )
+
     assert response.status_code == 404
