@@ -1,4 +1,5 @@
 from os import error
+import secrets
 from fastapi import FastAPI, HTTPException
 from contextlib import asynccontextmanager
 from .database import init_db
@@ -17,6 +18,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from .service import RFService
 from mlflow.exceptions import MlflowException
 from .database import init_db, log_prediction, get_drift_samples, get_latency_samples
+from fastapi import Depends, Header, HTTPException
+import os 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -34,11 +37,29 @@ app.add_middleware(
 
 rf_service = RFService()
 
+def require_admin_key(
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+) -> None:
+    expected_key = os.getenv("PLATFORM_ADMIN_KEY")
+
+    if not expected_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Admin API key is not configured.",
+        )
+
+    if x_api_key is None or not secrets.compare_digest(x_api_key, expected_key):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or missing admin API key.",
+        )
+    
+
 @app.get("/health")
 def heath():
     return {"status" : "ok"}
 
-@app.post("/models/train", response_model=TrainResponse)
+@app.post("/models/train", response_model=TrainResponse, dependencies=[Depends(require_admin_key)])
 def train_model(request: TrainRequest):
     accuracy, trained_samples, run_id, model_version = rf_service.train(
         n_trees=request.n_trees,
@@ -70,7 +91,7 @@ def predict(request: PredictRequest):
     result["latency_ms"] = round(latency_ms, 2)
     return result
 
-@app.post("/models/{version}/promote", response_model=PromoteResponse)
+@app.post("/models/{version}/promote", response_model=PromoteResponse, dependencies=[Depends(require_admin_key)])
 def promote_model(version: str):
     try:
         promoted_version=rf_service.promote_model(version)
