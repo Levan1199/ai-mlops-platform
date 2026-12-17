@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  POSTGRES_PASSWORD: ci-only-password
+  PLATFORM_ADMIN_KEY: ci-only-admin-key
+
+jobs:
+  backend-tests:
+    name: Backend and SDK tests
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: mlflow
+      POSTGRES_DB: mlflow
+      MLFLOW_TRACKING_URI: http://localhost:5000/mlflow
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Start PostgreSQL and MLflow
+        run: docker compose up -d postgres mlflow
+
+      - name: Wait for MLflow
+        shell: bash
+        run: |
+          for attempt in {1..60}; do
+            if curl --fail --silent http://localhost:5000/mlflow/health >/dev/null; then
+              echo "MLflow is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+
+          docker compose logs postgres mlflow
+          exit 1
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "sdk[dev]" -r backend/requirements.txt
+
+      - name: Run tests
+        run: python -m pytest sdk/tests backend/tests
+
+      - name: Stop PostgreSQL and MLflow
+        if: always()
+        run: docker compose down
+
+  frontend-build:
+    name: Frontend build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+
+  container-build:
+    name: Container build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+
+      - name: Build Compose images
+        run: docker compose build

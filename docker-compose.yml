@@ -12,6 +12,7 @@ services:
       VITE_API_URL: /api
     command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
 
+
   postgres:
     image: postgres:16
     environment:
@@ -61,6 +62,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: mlflow
       MLFLOW_TRACKING_URI: http://mlflow:5000/mlflow
+      PLATFORM_ADMIN_KEY: ${PLATFORM_ADMIN_KEY:?Set PLATFORM_ADMIN_KEY in .env}
     depends_on:
       postgres:
         condition: service_healthy
