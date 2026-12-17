@@ -4,7 +4,7 @@ Short startup guide for local development (Windows PowerShell).
 
 ## 1. Prerequisites
 * **Docker Desktop** is running.
-* **`.env`** exists in the repo root with `POSTGRES_PASSWORD` set (for PostgreSQL + MLflow).
+* **`.env`** exists in the repo root with `POSTGRES_PASSWORD`, `PLATFORM_ADMIN_KEY` and `MLFLOW_TRACKING_URI=http://localhost:5000/mlflow` set.
 
 *(First-time setup only—skip if `.venv` is already created):*
 ```powershell
@@ -41,10 +41,13 @@ uvicorn app.main:app --reload --app-dir backend --env-file .env
 .\.venv\Scripts\Activate.ps1
 ```
 
-* **Run all unit & API tests** *(requires MLflow running from Step 1)*:
+* **Run all unit & API tests** *(requires PostgreSQL & MLflow running from Step 1)*:
   ```powershell
-  pytest sdk\tests backend\tests -v
+  dotenv run -- .venv\Scripts\python.exe -m pytest sdk\tests backend\tests -v
   ```
+  * `dotenv run` loads `.env` (pytest doesn't read it on its own). `.env` must include `MLFLOW_TRACKING_URI=http://localhost:5000/mlflow`.
+  * Use the full `.venv\Scripts\python.exe` path: plain `python` here can pick conda's Python, which has no pytest.
+  * `-m pytest` puts the repo root on the import path, so `backend` can be imported.
 * **Run the retraining job** *(requires both MLflow & FastAPI running)*:
   ```powershell
   python orchestration\retrain_job.py
