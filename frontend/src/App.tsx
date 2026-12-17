@@ -96,6 +96,7 @@ function App() {
   const [nTrees, setNTrees] = useState(5)
   const [maxDepth, setMaxDepth] = useState(10)
   const [nFeatures, setNFeatures] = useState(5)
+  const [adminKey, setAdminKey] = useState('')
   const [trainResult, setTrainResult] = useState<TrainResult | null>(null)
   const [featureText, setFeatureText] = useState(sampleFeatures.join(', '))
   const [prediction, setPrediction] = useState<PredictResult | null>(null)
@@ -202,7 +203,7 @@ function App() {
     try {
       const result = await apiRequest<TrainResult>('/models/train', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': adminKey },
         body: JSON.stringify({ n_trees: nTrees, max_depth: maxDepth, n_features: nFeatures }),
       })
       setTrainResult(result)
@@ -222,6 +223,7 @@ function App() {
     try {
       await apiRequest<{ alias: string; version: string }>('/models/' + version + '/promote', {
         method: 'POST',
+        headers: { 'X-API-Key': adminKey },
       })
       setNotice('Version ' + version + ' now has the production alias.')
       await refreshModels()
@@ -465,6 +467,16 @@ function App() {
                 <span className="mb-2 flex justify-between text-sm text-slate-300"><span>Features per split</span><strong className="text-white">{nFeatures}</strong></span>
                 <input className="w-full accent-violet-400" type="range" min="1" max="30" value={nFeatures} onChange={(event) => setNFeatures(Number(event.target.value))} />
                 <span className="mt-1 flex justify-between text-xs text-slate-500"><span>1</span><span>30</span></span>
+              </label>
+              <label className="block">
+                <span className="mb-2 block text-sm text-slate-300">Admin API key</span>
+                <input
+                  type="password"
+                  value={adminKey}
+                  onChange={(event) => setAdminKey(event.target.value)}
+                  placeholder="Required to train and promote"
+                  className="w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white"
+                />
               </label>
               <button type="submit" disabled={busyAction !== '' || !apiOnline} className="w-full rounded-xl bg-violet-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-50">
                 {busyAction === 'training' ? 'Training model…' : 'Train candidate'}

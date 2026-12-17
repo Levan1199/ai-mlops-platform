@@ -69,3 +69,8 @@ def test_promote_missing_version_returns_404(client):
     )
 
     assert response.status_code == 404
+
+def test_promote_without_key_returns_401(client):
+    response = client.post("/models/9999/promote")
+
+    assert response.status_code == 401
