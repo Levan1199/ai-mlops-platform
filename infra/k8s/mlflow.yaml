@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mlflow
+  template:
+    metadata:
+      labels:
+        app: mlflow
+    spec:
+      containers:
+        - name: mlflow
+          image: ghcr.io/mlflow/mlflow:v3.18.0
+          workingDir: /mlflow
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              python -m pip install --no-cache-dir psycopg2-binary &&
+              exec mlflow server \
+                --host 0.0.0.0 \
+                --port 5000 \
+                --serve-artifacts \
+                --static-prefix /mlflow \
+                --backend-store-uri "postgresql+psycopg2://mlflow:${POSTGRES_PASSWORD}@postgres:5432/mlflow" \
+                --allowed-hosts "mlflow:5000,localhost:*,127.0.0.1:*"
+          ports:
+            - containerPort: 5000
+          envFrom:
+            - secretRef:
+                name: platform-secrets
+          readinessProbe:
+            tcpSocket:
+              port: 5000
+            periodSeconds: 5
+          volumeMounts:
+            - name: mlflow-data
+              mountPath: /mlflow
+      volumes:
+        - name: mlflow-data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+spec:
+  selector:
+    app: mlflow
+  ports:
+    - port: 5000

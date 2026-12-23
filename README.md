@@ -66,3 +66,33 @@ uvicorn app.main:app --reload --app-dir backend --env-file .env
   docker compose down
   ```
   *(Avoid `docker compose down -v` unless you want to wipe the Postgres database and MLflow artifacts.)*
+
+---
+
+## 5. Kubernetes (local, kind)
+
+```powershell
+kind create cluster --name mlops --image kindest/node:v1.34.0   # v1.34: Docker here uses cgroup v1
+kind load docker-image ai-mlops-platform-api:latest --name mlops
+```
+
+**Secret** (passwords): created from `.env`, never stored in a file in the repo. It lives only inside the cluster.
+```powershell
+kubectl create secret generic platform-secrets --from-env-file=.env
+kubectl describe secret platform-secrets   # shows key names + sizes, not values
+```
+* After changing `.env`: `kubectl delete secret platform-secrets`, then create it again.
+* Deleting the cluster (`kind delete cluster --name mlops`) deletes the Secret too.
+
+**Deploy and test**
+```powershell
+docker compose stop                       # free memory first
+kubectl apply -f infra/k8s/
+kubectl get pods -w                       # wait for postgres, mlflow, api: 1/1 Running
+kubectl port-forward svc/api 8000:8000    # then http://localhost:8000/health
+```
+* The cluster has its own empty database: train and promote a model before `/predict` (send your admin key as the `X-API-Key` header).
+* After rebuilding the API image, run `kind load docker-image ...` again, then `kubectl rollout restart deployment/api`.
+* After a reboot: `docker start mlops-control-plane`.
+* `kubectl get hpa` shows CPU `<unknown>`: kind has no metrics-server, so it doesn't autoscale locally.
+* Terraform (Azure) is not included yet; planned for a later stage.

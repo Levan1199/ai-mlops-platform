@@ -1,8 +1,10 @@
 import httpx
+import os
 
 def main():
     response = httpx.post(
         "http://127.0.0.1:8000/models/train",
+        headers={"X-API-Key": os.environ["PLATFORM_ADMIN_KEY"]},
         json={"n_trees": 5,
               "max_depth": 10,
               "n_features": 5},
