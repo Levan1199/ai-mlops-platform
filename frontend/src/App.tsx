@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+﻿import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 
 const API_BASE = import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8000'
 
@@ -50,6 +50,17 @@ type LatencyResult = {
   model_name: string
   model_version: string
   samples: LatencySample[]
+}
+
+type RiskCard = {
+  model_name: string
+  model_version: string
+  intended_use: string
+  limitations: string
+  training_data: string
+  metrics: { accuracy: number; test_samples: number }
+  created_at: string
+  updated_at: string
 }
 
 const featureNames = [
@@ -106,6 +117,9 @@ function App() {
   const [latencyData, setLatencyData] = useState<LatencyResult | null>(null)
   const [latencyLoading, setLatencyLoading] = useState(false)
   const [latencyError, setLatencyError] = useState('')
+  const [openCardVersion, setOpenCardVersion] = useState('')
+  const [riskCard, setRiskCard] = useState<RiskCard | null>(null)
+  const [riskCardError, setRiskCardError] = useState('')
 
   const refreshModels = useCallback(async () => {
     setLoadingModels(true)
@@ -231,6 +245,22 @@ function App() {
       setError(errorText(caught))
     } finally {
       setBusyAction('')
+    }
+  }
+
+  async function handleShowRiskCard(version: string) {
+    setRiskCard(null)
+    setRiskCardError('')
+    if (openCardVersion === version) {
+      setOpenCardVersion('')
+      return
+    }
+
+    setOpenCardVersion(version)
+    try {
+      setRiskCard(await apiRequest<RiskCard>('/models/' + version + '/risk-card'))
+    } catch (caught) {
+      setRiskCardError(errorText(caught))
     }
   }
 
@@ -508,7 +538,8 @@ function App() {
                     const active = model.alias.includes('production')
                     const promoting = busyAction === 'promoting-' + model.version
                     return (
-                      <tr key={model.version} className="text-slate-300">
+                      <Fragment key={model.version}>
+                      <tr className="text-slate-300">
                         <td className="px-3 py-3">
                           <span className="block font-semibold text-white">{model.name}</span>
                           <span className="text-xs text-slate-500">v{model.version}</span>
@@ -520,12 +551,48 @@ function App() {
                             : <span className="text-slate-600">—</span>}
                         </td>
                         <td className="px-3 py-3 font-mono text-xs text-slate-500">{model.run_id.slice(0, 8)}</td>
-                        <td className="px-3 py-3 text-right">
+                        <td className="whitespace-nowrap px-3 py-3 text-right">
+                          <button type="button" onClick={() => void handleShowRiskCard(model.version)} className="mr-2 rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-white/5">
+                            {openCardVersion === model.version ? 'Hide card' : 'Risk card'}
+                          </button>
                           <button type="button" disabled={active || busyAction !== ''} onClick={() => void handlePromote(model.version)} className="rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-violet-400/50 hover:bg-violet-500/10 disabled:cursor-not-allowed disabled:opacity-40">
                             {promoting ? 'Promoting…' : active ? 'Active' : 'Promote'}
                           </button>
                         </td>
                       </tr>
+                      {openCardVersion === model.version && (
+                        <tr>
+                          <td colSpan={5} className="px-3 pb-4 pt-1">
+                            {riskCard?.model_version === model.version ? (
+                              <div className="rounded-xl border border-violet-400/30 bg-slate-950/70 p-4 text-sm">
+                                <h3 className="font-semibold text-white">Risk card · v{riskCard.model_version}</h3>
+                                <dl className="mt-4 space-y-3">
+                                  <div>
+                                    <dt className="text-xs uppercase tracking-wide text-slate-500">Intended use</dt>
+                                    <dd className="mt-1 text-slate-200">{riskCard.intended_use}</dd>
+                                  </div>
+                                  <div>
+                                    <dt className="text-xs uppercase tracking-wide text-slate-500">Limitations</dt>
+                                    <dd className="mt-1 text-slate-200">{riskCard.limitations}</dd>
+                                  </div>
+                                  <div>
+                                    <dt className="text-xs uppercase tracking-wide text-slate-500">Training data</dt>
+                                    <dd className="mt-1 text-slate-200">{riskCard.training_data}</dd>
+                                  </div>
+                                  <div>
+                                    <dt className="text-xs uppercase tracking-wide text-slate-500">Accuracy</dt>
+                                    <dd className="mt-1 text-slate-200">{(riskCard.metrics.accuracy * 100).toFixed(1)}% on {riskCard.metrics.test_samples} test samples</dd>
+                                  </div>
+                                </dl>
+                                <p className="mt-4 text-xs text-slate-500">Last updated {new Date(riskCard.updated_at).toLocaleString()}</p>
+                              </div>
+                            ) : (
+                              <p role="status" className="text-sm text-amber-200">{riskCardError || 'Loading risk card…'}</p>
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                      </Fragment>
                     )
                   })}
                   {models.length === 0 && (

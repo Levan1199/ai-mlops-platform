@@ -13,3 +13,6 @@ dist/
 .env.*
 !.env.example
 /backend/artifacts/
+
+# Local notes and diagrams
+docs/

@@ -2,7 +2,7 @@ from pathlib import Path
 
 from sklearn.datasets import load_breast_cancer
 from sklearn.model_selection import train_test_split
-from .database import save_feature_baseline
+from .database import save_feature_baseline, save_risk_card
 from rf_platform.client import RFClient
 
 import os
@@ -11,6 +11,15 @@ from mlflow import MlflowClient, MlflowException
 
 
 MODEL_NAME = "breast-cancer-rf"
+
+DEFAULT_INTENDED_USE = (
+    "Demo classifier that predicts whether a breast tumour is malignant or benign. "
+    "Not for clinical use."
+)
+DEFAULT_LIMITATIONS = (
+    "Trained on one small public dataset. Not validated on other hospitals or patient groups. "
+    "Not yet reviewed by a person."
+)
 
 
 class RFService:
@@ -76,6 +85,15 @@ class RFService:
             model_name=MODEL_NAME,
             model_version=str(model_version.version),
             feature_values=X_train.tolist(),
+        )
+
+        save_risk_card(
+            model_name=MODEL_NAME,
+            model_version=str(model_version.version),
+            intended_use=DEFAULT_INTENDED_USE,
+            limitations=DEFAULT_LIMITATIONS,
+            training_data=f"scikit-learn breast cancer dataset, {len(X_train)} training samples",
+            metrics={"accuracy": accuracy, "test_samples": len(X_test)},
         )
 
         return accuracy, len(X_train), run_id, str(model_version.version)

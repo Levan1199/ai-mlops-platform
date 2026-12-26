@@ -47,6 +47,19 @@ def init_db():
                         PRIMARY KEY (model_name, model_version)
                     )
                 """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS platform.risk_cards (
+                        model_name TEXT NOT NULL,
+                        model_version TEXT NOT NULL,
+                        intended_use TEXT NOT NULL,
+                        limitations TEXT NOT NULL,
+                        training_data TEXT NOT NULL,
+                        metrics JSONB NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        PRIMARY KEY (model_name, model_version)
+                    )
+                """)
     finally:
         connection.close()
 
@@ -101,6 +114,83 @@ def save_feature_baseline(model_name, model_version, feature_values):
                 )
     finally:
         connection.close()
+
+def save_risk_card(model_name, model_version, intended_use, limitations, training_data, metrics):
+    connection = get_connection()
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO platform.risk_cards (
+                        model_name,
+                        model_version,
+                        intended_use,
+                        limitations,
+                        training_data,
+                        metrics
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        model_name,
+                        str(model_version),
+                        intended_use,
+                        limitations,
+                        training_data,
+                        Json(metrics),
+                    ),
+                )
+    finally:
+        connection.close()
+
+def get_risk_card(model_name, model_version):
+    connection = get_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT intended_use, limitations, training_data, metrics, created_at, updated_at
+                FROM platform.risk_cards
+                WHERE model_name = %s AND model_version = %s
+                """,
+                (model_name, str(model_version)),
+            )
+            row = cursor.fetchone()
+
+        if row is None:
+            return None
+
+        return {
+            "model_name": model_name,
+            "model_version": str(model_version),
+            "intended_use": row[0],
+            "limitations": row[1],
+            "training_data": row[2],
+            "metrics": row[3],
+            "created_at": row[4],
+            "updated_at": row[5],
+        }
+    finally:
+        connection.close()
+
+def update_risk_card(model_name, model_version, intended_use, limitations):
+    connection = get_connection()
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE platform.risk_cards
+                    SET intended_use = %s, limitations = %s, updated_at = NOW()
+                    WHERE model_name = %s AND model_version = %s
+                    """,
+                    (intended_use, limitations, model_name, str(model_version)),
+                )
+                return cursor.rowcount == 1
+    finally:
+        connection.close()
+
 
 def get_drift_samples(model_name, model_version, limit=100):
     connection = get_connection()

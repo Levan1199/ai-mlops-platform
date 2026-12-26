@@ -12,12 +12,14 @@ from .schemas import(
     TrainRequest,
     TrainResponse,
     PromoteResponse,
-    ModelVersionResponse,)
+    ModelVersionResponse,
+    RiskCardResponse,
+    RiskCardUpdate,)
 
 from fastapi.middleware.cors import CORSMiddleware
-from .service import RFService
+from .service import RFService, MODEL_NAME
 from mlflow.exceptions import MlflowException
-from .database import init_db, log_prediction, get_drift_samples, get_latency_samples
+from .database import init_db, log_prediction, get_drift_samples, get_latency_samples, get_risk_card, update_risk_card
 from fastapi import Depends, Header, HTTPException
 import os 
 
@@ -107,6 +109,22 @@ def list_models():
     except MlflowException as error:
         raise HTTPException(status_code=503,
                             detail=f"Could not retrieve models from MLflow: {error}",) from error
+
+@app.get("/models/{version}/risk-card", response_model=RiskCardResponse)
+def read_risk_card(version: str):
+    card = get_risk_card(MODEL_NAME, version)
+    if card is None:
+        raise HTTPException(status_code=404,
+                            detail=f"No risk card found for model version {version}.")
+    return card
+
+@app.put("/models/{version}/risk-card", response_model=RiskCardResponse, dependencies=[Depends(require_admin_key)])
+def edit_risk_card(version: str, request: RiskCardUpdate):
+    updated = update_risk_card(MODEL_NAME, version, request.intended_use, request.limitations)
+    if not updated:
+        raise HTTPException(status_code=404,
+                            detail=f"No risk card found for model version {version}.")
+    return get_risk_card(MODEL_NAME, version)
 
 @app.get("/monitoring/drift")
 def get_model_drift(
