@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: postgres:16
+          image: pgvector/pgvector:pg16-trixie
           ports:
             - containerPort: 5432
           envFrom:

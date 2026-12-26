@@ -18,6 +18,7 @@ from .schemas import(
 
 from fastapi.middleware.cors import CORSMiddleware
 from .service import RFService, MODEL_NAME
+from .search import rebuild_index, search
 from mlflow.exceptions import MlflowException
 from .database import init_db, log_prediction, get_drift_samples, get_latency_samples, get_risk_card, update_risk_card
 from fastapi import Depends, Header, HTTPException
@@ -125,6 +126,14 @@ def edit_risk_card(version: str, request: RiskCardUpdate):
         raise HTTPException(status_code=404,
                             detail=f"No risk card found for model version {version}.")
     return get_risk_card(MODEL_NAME, version)
+
+@app.post("/search/reindex", dependencies=[Depends(require_admin_key)])
+def reindex_documents():
+    return {"documents": rebuild_index()}
+
+@app.get("/search")
+def search_docs(q: str):
+    return search(q)
 
 @app.get("/monitoring/drift")
 def get_model_drift(

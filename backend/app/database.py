@@ -23,6 +23,7 @@ def init_db():
         with connection:
             with connection.cursor() as cursor:
                 cursor.execute("CREATE SCHEMA IF NOT EXISTS platform")
+                cursor.execute("CREATE EXTENSION IF NOT EXISTS vector")
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS platform.prediction_logs (
                         id BIGSERIAL PRIMARY KEY,
@@ -58,6 +59,14 @@ def init_db():
                         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                         PRIMARY KEY (model_name, model_version)
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS platform.documents (
+                        id BIGSERIAL PRIMARY KEY,
+                        source TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        embedding vector(384) NOT NULL
                     )
                 """)
     finally:
@@ -249,6 +258,76 @@ def get_latency_samples(model_name, model_version, limit=20):
                 "latency_ms": float(latency_ms),
             }
             for created_at, latency_ms in reversed(rows)
+        ]
+    finally:
+        connection.close()
+
+def list_risk_cards():
+    connection = get_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT model_name, model_version, intended_use, limitations, training_data, metrics
+                FROM platform.risk_cards
+                ORDER BY created_at
+                """
+            )
+            rows = cursor.fetchall()
+
+        return [
+            {
+                "model_name": row[0],
+                "model_version": row[1],
+                "intended_use": row[2],
+                "limitations": row[3],
+                "training_data": row[4],
+                "metrics": row[5],
+            }
+            for row in rows
+        ]
+    finally:
+        connection.close()
+
+
+def replace_documents(documents):
+    connection = get_connection()
+    try:
+        # One transaction: if an insert fails, the old documents are kept.
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute("DELETE FROM platform.documents")
+                for source, content, embedding in documents:
+                    cursor.execute(
+                        """
+                        INSERT INTO platform.documents (source, content, embedding)
+                        VALUES (%s, %s, %s::vector)
+                        """,
+                        (source, content, str(embedding)),
+                    )
+    finally:
+        connection.close()
+
+
+def search_documents(embedding, limit=4):
+    connection = get_connection()
+    try:
+        with connection.cursor() as cursor:
+            # <=> is cosine distance: smaller means more similar.
+            cursor.execute(
+                """
+                SELECT source, content, 1 - (embedding <=> %s::vector) AS similarity
+                FROM platform.documents
+                ORDER BY embedding <=> %s::vector
+                LIMIT %s
+                """,
+                (str(embedding), str(embedding), limit),
+            )
+            rows = cursor.fetchall()
+
+        return [
+            {"source": row[0], "content": row[1], "similarity": round(row[2], 3)}
+            for row in rows
         ]
     finally:
         connection.close()
