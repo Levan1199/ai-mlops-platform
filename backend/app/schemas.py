@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -22,14 +24,16 @@ class PredictResponse(BaseModel):
     prediction: int
     classes: list[int]
     probabilities: list[float]
-    model_name: str 
+    model_name: str
     model_version: str
     tree_votes: list[int]
     feature_importances: list[float]
 
+
 class PromoteResponse(BaseModel):
     alias: str
     version: str
+
 
 class ModelVersionResponse(BaseModel):
     name: str
@@ -37,4 +41,19 @@ class ModelVersionResponse(BaseModel):
     run_id: str
     accuracy: float | None = None
     alias: list[str] = Field(default_factory=list)
-    
+
+
+class RiskCardResponse(BaseModel):
+    model_name: str
+    model_version: str
+    intended_use: str
+    limitations: str
+    training_data: str
+    metrics: dict
+    created_at: datetime
+    updated_at: datetime
+
+
+class RiskCardUpdate(BaseModel):
+    intended_use: str = Field(min_length=1, max_length=2000)
+    limitations: str = Field(min_length=1, max_length=2000)

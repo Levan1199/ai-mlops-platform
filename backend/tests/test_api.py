@@ -70,7 +70,55 @@ def test_promote_missing_version_returns_404(client):
 
     assert response.status_code == 404
 
+
 def test_promote_without_key_returns_401(client):
     response = client.post("/models/9999/promote")
+
+    assert response.status_code == 401
+
+
+def test_risk_card_is_created_and_editable(client, tmp_path):
+    admin_headers = {"X-API-Key": TEST_ADMIN_KEY}
+    rf_service.model_path = tmp_path / "test_model.pt"
+
+    # Training creates the card automatically.
+    train_result = client.post(
+        "/models/train",
+        headers=admin_headers,
+        json={"n_trees": 2, "max_depth": 3, "n_features": 5},
+    ).json()
+    card_url = f"/models/{train_result['model_version']}/risk-card"
+
+    card_response = client.get(card_url)
+    assert card_response.status_code == 200
+    card = card_response.json()
+    assert card["metrics"]["accuracy"] == pytest.approx(train_result["accuracy"])
+    assert card["intended_use"]
+    assert card["limitations"]
+
+    # A person edits the two text fields.
+    update_response = client.put(
+        card_url,
+        headers=admin_headers,
+        json={"intended_use": "Test use", "limitations": "Test limits"},
+    )
+    assert update_response.status_code == 200
+    updated_card = update_response.json()
+    assert updated_card["intended_use"] == "Test use"
+    assert updated_card["limitations"] == "Test limits"
+    assert updated_card["metrics"] == card["metrics"]   # facts did not change
+
+
+def test_missing_risk_card_returns_404(client):
+    response = client.get("/models/9999/risk-card")
+
+    assert response.status_code == 404
+
+
+def test_edit_risk_card_without_key_returns_401(client):
+    response = client.put(
+        "/models/9999/risk-card",
+        json={"intended_use": "Test use", "limitations": "Test limits"},
+    )
 
     assert response.status_code == 401
