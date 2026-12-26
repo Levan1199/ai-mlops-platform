@@ -63,6 +63,15 @@ type RiskCard = {
   updated_at: string
 }
 
+type SearchResult = {
+  source: string
+  content: string
+  similarity: number
+}
+
+// Results scoring below this are usually unrelated to the question.
+const MIN_SIMILARITY = 0.13
+
 const featureNames = [
   'Mean radius', 'Mean texture', 'Mean perimeter', 'Mean area',
   'Mean smoothness', 'Mean compactness', 'Mean concavity',
@@ -120,6 +129,10 @@ function App() {
   const [openCardVersion, setOpenCardVersion] = useState('')
   const [riskCard, setRiskCard] = useState<RiskCard | null>(null)
   const [riskCardError, setRiskCardError] = useState('')
+  const [searchText, setSearchText] = useState('')
+  const [searchResults, setSearchResults] = useState<SearchResult[] | null>(null)
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [searchError, setSearchError] = useState('')
 
   const refreshModels = useCallback(async () => {
     setLoadingModels(true)
@@ -264,6 +277,25 @@ function App() {
     }
   }
 
+  async function handleSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const question = searchText.trim()
+    if (!question) return
+
+    setSearchLoading(true)
+    setSearchError('')
+    setSearchResults(null)
+    try {
+      const query = new URLSearchParams({ q: question })
+      const results = await apiRequest<SearchResult[]>('/search?' + query.toString())
+      setSearchResults(results.filter((result) => result.similarity >= MIN_SIMILARITY))
+    } catch (caught) {
+      setSearchError(errorText(caught))
+    } finally {
+      setSearchLoading(false)
+    }
+  }
+
   async function handlePredict(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
@@ -344,6 +376,7 @@ function App() {
           <nav className="flex gap-2 text-sm">
             <a className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5" href="#training">Training</a>
             <a className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5" href="#registry">Registry</a>
+            <a className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5" href="#search">Search</a>
             <a className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5" href="#prediction">Prediction</a>
             <a className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5" href="#monitoring">Monitoring</a>
           </nav>
@@ -601,6 +634,46 @@ function App() {
                 </tbody>
               </table>
             </div>
+          </div>
+        </section>
+
+        <section id="search" className="mb-8 rounded-2xl border border-white/10 bg-slate-900/70 p-6">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-violet-300">Semantic search</p>
+          <h2 className="mt-2 text-xl font-semibold text-white">Search documentation</h2>
+          <p className="mt-1 text-sm text-slate-400">Finds risk cards and README sections by meaning, not exact words.</p>
+          <form onSubmit={handleSearch} className="mt-5 flex flex-col gap-3 sm:flex-row">
+            <input
+              type="search"
+              value={searchText}
+              onChange={(event) => setSearchText(event.target.value)}
+              maxLength={500}
+              placeholder="Can I use this model to diagnose patients?"
+              aria-label="Search documentation"
+              className="w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-600"
+            />
+            <button type="submit" disabled={searchLoading || !searchText.trim()} className="rounded-lg bg-violet-500 px-5 py-2 text-sm font-semibold text-white transition hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-50">
+              {searchLoading ? 'Searching…' : 'Search'}
+            </button>
+          </form>
+          <div aria-live="polite">
+            {searchError && <p className="mt-4 text-sm text-amber-200">{searchError}</p>}
+            {searchResults?.length === 0 && (
+              <p className="mt-4 text-sm text-slate-500">No close matches. Try other words, or rebuild the index if it is empty.</p>
+            )}
+            {searchResults && searchResults.length > 0 && (
+              <ul className="mt-5 space-y-3">
+                {searchResults.map((result, index) => (
+                  <li key={index} className="rounded-xl border border-white/10 bg-slate-950/70 p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <h3 className="text-sm font-semibold text-white">{result.source}</h3>
+                      <span className="shrink-0 font-mono text-xs text-violet-300">match {result.similarity.toFixed(2)}</span>
+                    </div>
+                    {/* The first line only repeats the title. */}
+                    <p className="mt-2 whitespace-pre-line break-words text-sm text-slate-300">{result.content.split('\n').slice(1).join('\n')}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </section>
 

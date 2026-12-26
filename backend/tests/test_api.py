@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sklearn.datasets import load_breast_cancer
 
+from backend.app import search
 from backend.app.main import app, rf_service
 
 TEST_ADMIN_KEY = "test-admin-key"
@@ -122,3 +123,40 @@ def test_edit_risk_card_without_key_returns_401(client):
     )
 
     assert response.status_code == 401
+
+
+
+def fake_embed(texts):
+    # Stands in for the real embedding model, so tests need no download.
+    return [[1.0] + [0.0] * 383 for _ in texts]
+
+
+def test_reindex_includes_readme(client, monkeypatch):
+    saved = []
+    monkeypatch.setattr(search, "embed", fake_embed)
+    # Collect the documents instead of overwriting the real index.
+    monkeypatch.setattr(search, "replace_documents", saved.extend)
+
+    response = client.post(
+        "/search/reindex",
+        headers={"X-API-Key": TEST_ADMIN_KEY},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"documents": len(saved)}
+    assert any(source.startswith("README:") for source, _, _ in saved)
+
+
+def test_reindex_without_key_returns_401(client):
+    response = client.post("/search/reindex")
+
+    assert response.status_code == 401
+
+
+def test_search_returns_at_most_four_results(client, monkeypatch):
+    monkeypatch.setattr(search, "embed", fake_embed)
+
+    response = client.get("/search", params={"q": "What are the limits?"})
+
+    assert response.status_code == 200
+    assert len(response.json()) <= 4
